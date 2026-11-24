@@ -7,7 +7,8 @@ A program where keys trigger stage animations for the projector, with a live pho
 | --- | --- | --- |
 | `Special_project_SPECIALZ.html` | the computer driving the projector | All the visuals, the key controls, and the receiver for the phone camera |
 | `phone.html` | the phone filming the band | Sends the phone camera live to the computer |
-| `index.html` | either | Start page linking to the two above |
+| `text-swap.html` | any computer or phone | Finds the text in a picture so you can erase it or replace it with new text |
+| `index.html` | either | Start page linking to the pages above |
 
 ## Keys (computer)
 
@@ -71,3 +72,17 @@ The phone then shows up as a camera on the computer: pick it under **Computer ca
 - The program now ignores the computer's "reduce motion" setting, which used to freeze some scenes.
 - The panel shows the frame rate. If a laptop can't keep up, the program lowers its own resolution so the animation keeps moving.
 - The claude.ai artifact preview blocks the camera and the phone link. Use the GitHub Pages copy (or a downloaded copy) for the concert.
+
+## Text swap (`text-swap.html`)
+
+Open a picture (or drag it in, or paste a screenshot with Ctrl+V). The page reads the text in it and draws a box around every word.
+
+- **Find and replace:** type the text to find and the new text, then press *Replace all*. Leave the new text empty to erase every match.
+- **Click to edit:** click boxes on the picture to select them, type the new text and press *Replace*, or press *Erase* (or the Delete key). Switch to *Lines* to select whole lines at once.
+- **Missed text:** drag across the picture to draw your own box (on a phone, turn on *Draw box* first).
+- **Style:** new text is sized to the old text, sits on the same baseline, and copies its colour and weight. Change the font, alignment, size or colour in *New text style*.
+- **Undo / Download:** Ctrl+Z undoes, *Download* saves the edited picture as PNG.
+
+Erasing fills the letters in from the background around them, so it works best on flat or smoothly shaded backgrounds. Text over busy photos may leave a soft patch.
+
+The text reader (Tesseract.js) and its language data download from the internet the first time you detect text; the picture itself never leaves your device.

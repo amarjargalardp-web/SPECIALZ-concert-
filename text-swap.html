@@ -1,0 +1,1094 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Text Swap</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=Orbitron:wght@700;900&family=Montserrat:ital,wght@0,400;0,700;1,400;1,700&family=Oswald:wght@400;700&family=Bebas+Neue&family=Playfair+Display:ital,wght@0,400;0,700;1,400;1,700&family=Roboto+Mono:wght@400;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<style>
+  /* Text Swap: find text in a picture, then erase it or write new text in its place. */
+  :root {
+    --bg: #000; --card: #0f0c0d; --card-2: #171214; --text: #efe9e4; --muted: #9d948e; --line: #2d2729;
+    --accent: #ff1e1e; --accent-soft: rgba(255, 30, 30, .18); --ok: #3ddc84; --hit: #ffd23f; --box: #39c6ff;
+    --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-display: Orbitron, "Arial Black", sans-serif;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 15px/1.45 var(--font-body); }
+  body { display: grid; grid-template-rows: auto 1fr; }
+  button, select, input, textarea { font: inherit; color: inherit; }
+
+  header.bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 16px;
+    border-bottom: 1px solid var(--line); background: var(--card);
+  }
+  header.bar a.back { color: var(--muted); text-decoration: none; font-size: 14px; }
+  header.bar a.back:hover { color: var(--text); }
+  h1 { font: 900 20px/1 var(--font-display); letter-spacing: .08em; margin: 0; text-transform: uppercase; }
+  h1 span { color: var(--accent); }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; align-items: center; }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 6px 12px;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--card-2); cursor: pointer; white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { border-color: #5a4f52; }
+  .btn:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .btn:disabled { opacity: .4; cursor: default; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .btn.primary:hover:not(:disabled) { background: #ff4040; }
+  .btn.small { min-height: 30px; padding: 3px 10px; font-size: 13px; }
+  .btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+  select, input[type=text], textarea {
+    min-height: 36px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card-2); min-width: 0;
+  }
+  textarea { resize: vertical; width: 100%; line-height: 1.4; }
+  input[type=color] { width: 40px; height: 32px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--card-2); }
+  input[type=range] { accent-color: var(--accent); width: 100%; }
+  input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; }
+
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; min-height: 0; }
+  .stage {
+    position: relative; overflow: auto; min-height: 0; padding: 16px;
+    background: repeating-conic-gradient(#0b0909 0% 25%, #121012 0% 50%) 0 0 / 24px 24px;
+  }
+  .wrap { position: relative; display: none; width: fit-content; max-width: 100%; margin: 0 auto; }
+  .wrap.on { display: block; }
+  .wrap canvas#img { display: block; max-width: 100%; height: auto; }
+  .wrap.actual { max-width: none; }
+  .wrap.actual canvas#img { max-width: none; }
+  .wrap canvas#ov { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: pan-x pan-y pinch-zoom; }
+  .wrap.draw canvas#ov { touch-action: none; }
+
+  .empty {
+    max-width: 520px; margin: 8vh auto 0; padding: 32px 24px; text-align: center; display: grid; gap: 14px; justify-items: center;
+    border: 2px dashed var(--line); border-radius: 10px; background: rgba(15, 12, 13, .92);
+  }
+  .empty.drag, .stage.drag .empty { border-color: var(--accent); }
+  .empty h2 { margin: 0; font: 700 18px var(--font-display); letter-spacing: .06em; text-transform: uppercase; }
+  .empty p { margin: 0; color: var(--muted); max-width: 44ch; }
+  .empty .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+
+  aside.panel { border-left: 1px solid var(--line); background: var(--card); overflow-y: auto; min-height: 0; }
+  .sec { padding: 14px 16px; border-bottom: 1px solid var(--line); display: grid; gap: 10px; }
+  .sec h3 { margin: 0; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .hint { color: var(--muted); font-size: 13px; margin: 0; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .row > .grow { flex: 1 1 120px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  label.chk { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; cursor: pointer; }
+  label.field { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  label.field > * { color: var(--text); }
+
+  .status { font-size: 14px; min-height: 20px; }
+  .status.error { color: #ff8a80; }
+  .status.done { color: var(--ok); }
+  .meter { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
+  .meter i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; background: var(--card-2); padding: 4px 12px; min-height: 30px; cursor: pointer; font-size: 13px; }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+
+  .list { display: grid; gap: 4px; max-height: 300px; overflow-y: auto; padding-right: 2px; }
+  .list button {
+    display: flex; justify-content: space-between; gap: 10px; text-align: left; padding: 6px 10px; border-radius: 6px;
+    border: 1px solid transparent; background: var(--card-2); cursor: pointer; font-size: 14px; min-width: 0;
+  }
+  .list button span.t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .list button span.c { color: var(--muted); font-size: 12px; flex: none; font-variant-numeric: tabular-nums; }
+  .list button.sel { border-color: var(--accent); background: var(--accent-soft); }
+  .list button.edited span.t { color: var(--ok); }
+  .list button.manual span.t { color: var(--muted); font-style: italic; }
+  .count { font-variant-numeric: tabular-nums; color: var(--text); font-size: 13px; letter-spacing: 0; text-transform: none; font-weight: 400; }
+
+  @media (max-width: 860px) {
+    body { height: auto; }
+    .layout { grid-template-columns: 1fr; }
+    .stage { min-height: 55vh; max-height: 75vh; }
+    aside.panel { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
+    .tools { margin-left: 0; }
+  }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+</style>
+</head>
+<body>
+<header class="bar">
+  <a class="back" href="index.html">← Stage</a>
+  <h1>Text <span>swap</span></h1>
+  <div class="tools">
+    <button class="btn" id="openBtn" type="button">Open image</button>
+    <input id="file" type="file" accept="image/*" hidden>
+    <label class="sr" for="lang">Text language</label>
+    <select id="lang" title="Language of the text in the picture">
+      <option value="eng">English</option>
+      <option value="mon">Mongolian</option>
+      <option value="eng+mon">English + Mongolian</option>
+      <option value="rus">Russian</option>
+      <option value="deu">German</option>
+      <option value="fra">French</option>
+      <option value="spa">Spanish</option>
+      <option value="jpn">Japanese</option>
+      <option value="kor">Korean</option>
+      <option value="chi_sim">Chinese (simplified)</option>
+    </select>
+    <button class="btn primary" id="detectBtn" type="button" disabled>Detect text</button>
+    <button class="btn" id="undoBtn" type="button" disabled title="Undo (Ctrl+Z)">Undo</button>
+    <button class="btn" id="redoBtn" type="button" disabled title="Redo (Ctrl+Shift+Z)">Redo</button>
+    <button class="btn" id="zoomBtn" type="button" disabled aria-pressed="false" title="Switch between fit to screen and actual size">Actual size</button>
+    <button class="btn" id="saveBtn" type="button" disabled>Download</button>
+  </div>
+</header>
+
+<div class="layout">
+  <section class="stage" id="stage" aria-label="Picture">
+    <div class="empty" id="empty">
+      <h2>Drop a picture here</h2>
+      <p>Text Swap reads the text in a picture. Click any word to erase it or type new words in its place, or find and replace across the whole picture.</p>
+      <div class="row">
+        <button class="btn primary" id="openBtn2" type="button">Open image</button>
+        <button class="btn" id="sampleBtn" type="button">Try a sample poster</button>
+      </div>
+      <p>You can also paste a screenshot with Ctrl+V.</p>
+    </div>
+    <div class="wrap" id="wrap">
+      <canvas id="img"></canvas>
+      <canvas id="ov" aria-label="Detected text boxes. Click a box to select it, drag to draw your own box."></canvas>
+    </div>
+  </section>
+
+  <aside class="panel">
+    <div class="sec">
+      <div class="status" id="status" role="status" aria-live="polite">Open a picture to begin.</div>
+      <div class="meter" id="meter" hidden><i id="meterBar"></i></div>
+    </div>
+
+    <div class="sec">
+      <h3>Find and replace <span class="count" id="hitCount"></span></h3>
+      <input type="text" id="find" placeholder="Find text, e.g. Friday" autocomplete="off" aria-label="Find">
+      <input type="text" id="repl" placeholder="Replace with (leave empty to erase)" autocomplete="off" aria-label="Replace with">
+      <div class="row">
+        <label class="chk"><input type="checkbox" id="matchCase"> Match case</label>
+        <button class="btn primary small" id="replaceAllBtn" type="button" disabled style="margin-left:auto">Replace all</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h3>Selected <span class="count" id="selCount"></span></h3>
+      <p class="hint" id="selHint">Click text boxes on the picture to select them. Drag across the picture to box text the reader missed.</p>
+      <textarea id="selText" rows="3" placeholder="New text. One line per selected line." aria-label="New text for the selection" disabled></textarea>
+      <div class="row">
+        <button class="btn primary small" id="replaceSelBtn" type="button" disabled>Replace</button>
+        <button class="btn small" id="removeSelBtn" type="button" disabled title="Delete key">Erase</button>
+        <button class="btn small" id="clearSelBtn" type="button" disabled style="margin-left:auto">Clear</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h3>New text style</h3>
+      <div class="grid2">
+        <label class="field">Font
+          <select id="font">
+            <option value="Arial, Helvetica, sans-serif">Arial</option>
+            <option value="'Helvetica Neue', Helvetica, Arial, sans-serif">Helvetica</option>
+            <option value="Montserrat, Arial, sans-serif">Montserrat</option>
+            <option value="Oswald, 'Arial Narrow', sans-serif">Oswald (narrow)</option>
+            <option value="'Bebas Neue', Impact, sans-serif">Bebas Neue (caps)</option>
+            <option value="Impact, 'Arial Black', sans-serif">Impact</option>
+            <option value="Orbitron, 'Arial Black', sans-serif">Orbitron</option>
+            <option value="Georgia, serif">Georgia</option>
+            <option value="'Times New Roman', Times, serif">Times</option>
+            <option value="'Playfair Display', Georgia, serif">Playfair Display</option>
+            <option value="'Roboto Mono', 'Courier New', monospace">Roboto Mono</option>
+            <option value="'Courier New', Courier, monospace">Courier</option>
+          </select>
+        </label>
+        <label class="field">Align
+          <select id="align">
+            <option value="left">Left</option>
+            <option value="center">Center</option>
+            <option value="right">Right</option>
+          </select>
+        </label>
+      </div>
+      <div class="row">
+        <label class="field" style="flex:1 1 140px">Weight
+          <select id="weight">
+            <option value="auto">Match original</option>
+            <option value="400">Regular</option>
+            <option value="700">Bold</option>
+          </select>
+        </label>
+        <label class="chk"><input type="checkbox" id="italic"> Italic</label>
+        <label class="chk"><input type="checkbox" id="shrink" checked> Squeeze to fit</label>
+      </div>
+      <div class="row">
+        <label class="chk"><input type="checkbox" id="autoColor" checked> Match original colour</label>
+        <input type="color" id="color" value="#ffffff" aria-label="Text colour" disabled style="margin-left:auto">
+      </div>
+      <label class="field">Size <span id="sizeVal">100%</span>
+        <input type="range" id="size" min="50" max="200" step="5" value="100">
+      </label>
+    </div>
+
+    <div class="sec">
+      <h3>Detected text <span class="count" id="detCount"></span></h3>
+      <div class="row">
+        <div class="seg" role="group" aria-label="Detect by">
+          <button type="button" id="modeWords" aria-pressed="true">Words</button>
+          <button type="button" id="modeLines" aria-pressed="false">Lines</button>
+        </div>
+        <label class="chk" style="margin-left:auto"><input type="checkbox" id="showBoxes" checked> Show boxes</label>
+      </div>
+      <label class="field">Hide guesses below <span id="confVal">30%</span> sure
+        <input type="range" id="conf" min="0" max="90" step="5" value="30">
+      </label>
+      <div class="row">
+        <label class="chk"><input type="checkbox" id="sparse"> Scattered text (posters, memes)</label>
+        <label class="chk"><input type="checkbox" id="wholeBox"> Erase whole box</label>
+      </div>
+      <div class="list" id="list"></div>
+      <div class="row">
+        <button class="btn small" id="selAllBtn" type="button" disabled>Select all</button>
+        <button class="btn small" id="copyBtn" type="button" disabled>Copy text</button>
+        <button class="btn small" id="drawBtn" type="button" aria-pressed="false" title="On touch screens, turn this on to draw your own boxes">Draw box</button>
+        <button class="btn small" id="eraseAllBtn" type="button" disabled style="margin-left:auto">Erase all text</button>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const CDN = 'https://cdn.jsdelivr.net/npm/';
+  const $ = (id) => document.getElementById(id);
+  const imgC = $('img');
+  const ctx = imgC.getContext('2d', { willReadFrequently: true });
+  const ov = $('ov');
+  const octx = ov.getContext('2d');
+
+  const S = {
+    loaded: false, name: 'image',
+    words: [], lines: [], manual: [], hits: [],
+    mode: 'words', sel: new Set(), nextId: 1,
+    undo: [], redo: [], busy: false,
+    worker: null, workerLang: null,
+    drag: null, drawMode: false,
+  };
+
+  /* ---------- status ---------- */
+  function status(msg, kind) {
+    const el = $('status');
+    el.textContent = msg;
+    el.className = 'status' + (kind ? ' ' + kind : '');
+  }
+  function meter(p) {
+    if (p == null) { $('meter').hidden = true; return; }
+    $('meter').hidden = false;
+    $('meterBar').style.width = Math.round(p * 100) + '%';
+  }
+
+  /* ---------- loading pictures ---------- */
+  function openFile() { $('file').click(); }
+  $('openBtn').onclick = openFile;
+  $('openBtn2').onclick = openFile;
+  $('file').onchange = (e) => { const f = e.target.files[0]; if (f) loadBlob(f, f.name); e.target.value = ''; };
+
+  function loadBlob(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const im = new Image();
+    im.onload = () => { S.name = (name || 'image').replace(/\.[^.]+$/, '') || 'image'; setImage(im); URL.revokeObjectURL(url); };
+    im.onerror = () => { status('That file could not be opened as a picture.', 'error'); URL.revokeObjectURL(url); };
+    im.src = url;
+  }
+
+  function setImage(src) {
+    const w = src.naturalWidth || src.width, h = src.naturalHeight || src.height;
+    imgC.width = w; imgC.height = h; ov.width = w; ov.height = h;
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(src, 0, 0);
+    S.loaded = true;
+    S.words = []; S.lines = []; S.manual = []; S.hits = [];
+    S.sel.clear(); S.undo = []; S.redo = [];
+    $('empty').style.display = 'none';
+    $('wrap').classList.add('on');
+    ['detectBtn', 'saveBtn', 'zoomBtn'].forEach((id) => { $(id).disabled = false; });
+    refresh();
+    detect();
+  }
+
+  const stage = $('stage');
+  stage.addEventListener('dragover', (e) => { e.preventDefault(); stage.classList.add('drag'); });
+  stage.addEventListener('dragleave', () => stage.classList.remove('drag'));
+  stage.addEventListener('drop', (e) => {
+    e.preventDefault(); stage.classList.remove('drag');
+    const f = [...(e.dataTransfer?.files || [])].find((x) => x.type.startsWith('image/'));
+    if (f) loadBlob(f, f.name); else status('Drop a picture file (PNG, JPG, WebP…).', 'error');
+  });
+  window.addEventListener('paste', (e) => {
+    const item = [...(e.clipboardData?.items || [])].find((x) => x.type.startsWith('image/'));
+    if (item) { e.preventDefault(); loadBlob(item.getAsFile(), 'pasted'); }
+  });
+
+  $('sampleBtn').onclick = async () => {
+    try { await Promise.all(['900 120px Orbitron', '700 40px Montserrat', '400 40px Montserrat'].map((f) => document.fonts.load(f))); } catch (_) { /* system fonts are fine */ }
+    const c = document.createElement('canvas'); c.width = 1200; c.height = 800;
+    const g = c.getContext('2d');
+    const grad = g.createLinearGradient(0, 0, 0, 800);
+    grad.addColorStop(0, '#2a0204'); grad.addColorStop(1, '#050101');
+    g.fillStyle = grad; g.fillRect(0, 0, 1200, 800);
+    g.fillStyle = '#3d0508';
+    g.beginPath(); g.moveTo(0, 800); g.lineTo(260, 520); g.lineTo(430, 640); g.lineTo(640, 420); g.lineTo(880, 610); g.lineTo(1030, 500); g.lineTo(1200, 640); g.lineTo(1200, 800); g.fill();
+    g.textAlign = 'center';
+    g.fillStyle = '#ff1e1e'; g.font = '700 34px Montserrat, Arial, sans-serif'; g.fillText('LIVE IN CONCERT', 600, 150);
+    g.fillStyle = '#ffffff'; g.font = '900 120px Orbitron, "Arial Black", sans-serif'; g.fillText('SPECIALZ', 600, 290);
+    g.fillStyle = '#efe9e4'; g.font = '700 44px Montserrat, Arial, sans-serif'; g.fillText('Friday 12 December · 8 PM', 600, 390);
+    g.fillStyle = '#b9aea8'; g.font = '400 32px Montserrat, Arial, sans-serif'; g.fillText('Tickets at the door', 600, 450);
+    g.fillStyle = '#ffffff'; g.fillRect(470, 690, 260, 56);
+    g.fillStyle = '#111111'; g.font = '700 26px Montserrat, Arial, sans-serif'; g.fillText('DOORS OPEN 7 PM', 600, 727);
+    S.name = 'sample-poster';
+    setImage(c);
+  };
+
+  /* ---------- reading text ---------- */
+  async function getWorker(lang) {
+    if (S.worker && S.workerLang === lang) return S.worker;
+    if (S.worker) { try { await S.worker.terminate(); } catch (_) {} S.worker = null; }
+    if (!window.Tesseract) throw new Error('The text reader did not load. Check your internet connection and reload the page.');
+    S.worker = await Tesseract.createWorker(lang, 1, {
+      workerPath: CDN + 'tesseract.js@5.1.1/dist/worker.min.js',
+      corePath: CDN + 'tesseract.js-core@5.1.1',
+      logger: (m) => {
+        const labels = {
+          'loading tesseract core': 'Loading the text reader…',
+          'initializing tesseract': 'Starting the text reader…',
+          'loading language traineddata': 'Downloading language data…',
+          'initializing api': 'Starting the text reader…',
+          'recognizing text': 'Reading text…',
+        };
+        if (labels[m.status]) status(labels[m.status]);
+        if (typeof m.progress === 'number') meter(m.progress);
+      },
+    });
+    S.workerLang = lang;
+    return S.worker;
+  }
+
+  async function detect() {
+    if (!S.loaded || S.busy) return;
+    S.busy = true; $('detectBtn').disabled = true;
+    status('Loading the text reader…'); meter(0);
+    try {
+      const worker = await getWorker($('lang').value);
+      await worker.setParameters({ tessedit_pageseg_mode: $('sparse').checked ? '11' : '3' });
+      // Small pictures read better enlarged; huge ones are reduced to keep it quick.
+      const W = imgC.width, H = imgC.height, big = Math.max(W, H);
+      let s = 1;
+      if (big < 1400) s = Math.min(3, 1800 / big);
+      else if (big > 4000) s = 4000 / big;
+      let src = imgC;
+      if (s !== 1) {
+        src = document.createElement('canvas');
+        src.width = Math.round(W * s); src.height = Math.round(H * s);
+        const g = src.getContext('2d');
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(imgC, 0, 0, src.width, src.height);
+      }
+      status('Reading text…');
+      const { data } = await worker.recognize(src);
+      const sc = (b) => ({ x0: b.x0 / s, y0: b.y0 / s, x1: b.x1 / s, y1: b.y1 / s });
+      const words = [], lines = [];
+      for (const L of data.lines || []) {
+        const ws = [];
+        for (const w of L.words || []) {
+          const t = (w.text || '').trim();
+          if (!t) continue;
+          ws.push({ id: S.nextId++, kind: 'word', text: t, conf: w.confidence, bbox: sc(w.bbox), edited: false });
+        }
+        if (!ws.length) continue;
+        const line = { id: S.nextId++, kind: 'line', words: ws, conf: L.confidence, bbox: sc(L.bbox) };
+        ws.forEach((w) => { w.line = line; });
+        words.push(...ws); lines.push(line);
+      }
+      S.words = words; S.lines = lines; S.sel.clear();
+      computeHits(); refresh();
+      const shown = visibleItems().filter((i) => i.kind !== 'manual').length;
+      status(shown ? `Found ${shown} ${S.mode === 'words' ? 'word' : 'line'}${shown === 1 ? '' : 's'}. Click one to edit it.` : 'No text found. Try another language, “Scattered text”, or drag a box over the text yourself.', shown ? 'done' : '');
+    } catch (err) {
+      console.error(err);
+      status(err && err.message ? err.message : 'The text reader failed. Reload the page and try again.', 'error');
+    } finally {
+      S.busy = false; $('detectBtn').disabled = !S.loaded; meter(null);
+    }
+  }
+  $('detectBtn').onclick = detect;
+  $('lang').onchange = () => { if (S.loaded) detect(); };
+  $('sparse').onchange = () => { if (S.loaded) detect(); };
+
+  /* ---------- items ---------- */
+  const minConf = () => +$('conf').value;
+  const textOf = (it) => it.kind === 'line' ? it.words.map((w) => w.text).filter(Boolean).join(' ') : it.text;
+  const isEdited = (it) => it.kind === 'line' ? it.words.some((w) => w.edited) : !!it.edited;
+  function visibleItems() {
+    const c = minConf();
+    const base = S.mode === 'words' ? S.words.filter((w) => w.conf >= c) : S.lines.filter((l) => l.conf >= c);
+    return base.concat(S.manual);
+  }
+  function byId(id) { return visibleItems().find((i) => i.id === id); }
+  function union(a, b) {
+    if (!a) return { ...b };
+    return { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) };
+  }
+
+  /* Group items into rows that sit on the same line, top to bottom, left to right. */
+  function groupRows(items) {
+    const sorted = [...items].sort((a, b) => (a.bbox.y0 + a.bbox.y1) - (b.bbox.y0 + b.bbox.y1));
+    const rows = [];
+    for (const it of sorted) {
+      const h = it.bbox.y1 - it.bbox.y0;
+      const row = rows.find((r) => {
+        const ov = Math.min(r.bbox.y1, it.bbox.y1) - Math.max(r.bbox.y0, it.bbox.y0);
+        return ov > 0.5 * Math.min(h, r.bbox.y1 - r.bbox.y0);
+      });
+      if (row) { row.items.push(it); row.bbox = union(row.bbox, it.bbox); } else rows.push({ items: [it], bbox: { ...it.bbox } });
+    }
+    rows.forEach((r) => r.items.sort((a, b) => a.bbox.x0 - b.bbox.x0));
+    rows.sort((a, b) => a.bbox.y0 - b.bbox.y0);
+    return rows;
+  }
+
+  /* ---------- find ---------- */
+  function computeHits() {
+    S.hits = [];
+    const q = $('find').value;
+    if (!q.trim()) return;
+    const cs = $('matchCase').checked;
+    const needle = cs ? q : q.toLowerCase();
+    const c = minConf();
+    for (const line of S.lines) {
+      const ws = line.words.filter((w) => w.text && w.conf >= c);
+      let str = ''; const spans = [];
+      ws.forEach((w, i) => { if (i) str += ' '; spans.push([str.length, str.length + w.text.length, w]); str += w.text; });
+      const hay = cs ? str : str.toLowerCase();
+      let from = 0, k;
+      while ((k = hay.indexOf(needle, from)) !== -1) {
+        const end = k + needle.length;
+        let bb = null; const touched = [];
+        for (const [s, e, w] of spans) {
+          if (e <= k || s >= end) continue;
+          const a = Math.max(s, k) - s, b = Math.min(e, end) - s, n = w.text.length;
+          const bw = w.bbox.x1 - w.bbox.x0, cw = bw / n;
+          // Part of a word: estimate the letters' position from the word's width.
+          const x0 = a === 0 ? w.bbox.x0 : Math.max(w.bbox.x0, w.bbox.x0 + cw * a - cw * 0.12);
+          const x1 = b === n ? w.bbox.x1 : Math.min(w.bbox.x1, w.bbox.x0 + cw * b + cw * 0.12);
+          bb = union(bb, { x0, x1, y0: w.bbox.y0, y1: w.bbox.y1 });
+          touched.push({ w, a, b });
+        }
+        if (bb) S.hits.push({ id: 'h' + S.hits.length, kind: 'hit', bbox: bb, ref: touched.map((t) => t.w.text).join(' '), touched });
+        from = Math.max(end, k + 1);
+      }
+    }
+  }
+
+  /* ---------- pixels: colour analysis, erasing, writing ---------- */
+  const clampX = (v) => Math.max(0, Math.min(imgC.width, v));
+  const clampY = (v) => Math.max(0, Math.min(imgC.height, v));
+  const median = (arr) => { if (!arr.length) return 0; const a = Float32Array.from(arr).sort(); return a[a.length >> 1]; };
+
+  /* Background = the colour just around the box; text = the colour inside that differs most from it. */
+  function analyze(b) {
+    const h = Math.max(4, b.y1 - b.y0);
+    const r = Math.max(2, Math.round(h * 0.2));
+    const ox0 = clampX(Math.floor(b.x0) - r), oy0 = clampY(Math.floor(b.y0) - r);
+    const ox1 = clampX(Math.ceil(b.x1) + r), oy1 = clampY(Math.ceil(b.y1) + r);
+    const ow = ox1 - ox0, oh = oy1 - oy0;
+    if (ow < 1 || oh < 1) return { bg: [0, 0, 0], fg: [255, 255, 255], p95: 0 };
+    const d = ctx.getImageData(ox0, oy0, ow, oh).data;
+    const ix0 = Math.floor(b.x0) - 1 - ox0, iy0 = Math.floor(b.y0) - 1 - oy0, ix1 = Math.ceil(b.x1) + 1 - ox0, iy1 = Math.ceil(b.y1) + 1 - oy0;
+    const step = Math.max(1, Math.floor(Math.sqrt((ow * oh) / 40000)));
+    const R = [], G = [], B = [];
+    for (let y = 0; y < oh; y += step) for (let x = 0; x < ow; x += step) {
+      if (x >= ix0 && x < ix1 && y >= iy0 && y < iy1) continue;
+      const i = (y * ow + x) * 4; R.push(d[i]); G.push(d[i + 1]); B.push(d[i + 2]);
+    }
+    let bg;
+    if (R.length) bg = [median(R), median(G), median(B)];
+    else { // box covers the whole picture: fall back to the corners
+      bg = [d[0], d[1], d[2]];
+    }
+    const dist = [], px = [];
+    const bx0 = Math.floor(b.x0) - ox0, by0 = Math.floor(b.y0) - oy0, bx1 = Math.ceil(b.x1) - ox0, by1 = Math.ceil(b.y1) - oy0;
+    for (let y = Math.max(0, by0); y < Math.min(oh, by1); y += step) for (let x = Math.max(0, bx0); x < Math.min(ow, bx1); x += step) {
+      const i = (y * ow + x) * 4;
+      const dd = Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]);
+      dist.push(dd); px.push(i);
+    }
+    const sorted = Float32Array.from(dist).sort();
+    const p95 = sorted.length ? sorted[Math.floor(sorted.length * 0.95)] : 0;
+    let fg;
+    if (p95 < 45) {
+      const lum = 0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2];
+      fg = lum > 128 ? [17, 17, 17] : [255, 255, 255];
+    } else {
+      const fr = [], fgc = [], fb = [];
+      for (let k = 0; k < dist.length; k++) if (dist[k] >= p95 * 0.6) { const i = px[k]; fr.push(d[i]); fgc.push(d[i + 1]); fb.push(d[i + 2]); }
+      fg = [median(fr), median(fgc), median(fb)];
+    }
+    // Share of the box covered by ink: used to tell bold from regular.
+    let ink = 0;
+    if (p95 >= 45) { const t = Math.max(30, p95 * 0.5); for (const v of dist) if (v > t) ink++; ink /= dist.length || 1; }
+    return { bg, fg, p95, ink };
+  }
+
+  /* Fill unknown pixels from the outside in, using the known pixels around them, then soften. */
+  function inpaint(d, W, H, mask, fallback) {
+    const N = W * H;
+    const orig = mask.slice();
+    const queued = new Uint8Array(N);
+    let front = [];
+    const hasKnown = (x, y) => {
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if ((dx || dy) && nx >= 0 && ny >= 0 && nx < W && ny < H && !mask[ny * W + nx]) return true;
+      }
+      return false;
+    };
+    for (let i = 0; i < N; i++) if (mask[i] && hasKnown(i % W, (i / W) | 0)) { front.push(i); queued[i] = 1; }
+    if (!front.length) { // nothing known around: flat fill
+      for (let i = 0; i < N; i++) if (mask[i]) { d[i * 4] = fallback[0]; d[i * 4 + 1] = fallback[1]; d[i * 4 + 2] = fallback[2]; }
+      return;
+    }
+    while (front.length) {
+      const cols = new Float32Array(front.length * 3);
+      for (let k = 0; k < front.length; k++) {
+        const i = front[k], x = i % W, y = (i / W) | 0;
+        let r = 0, g = 0, b = 0, wt = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const j = ny * W + nx;
+          if (mask[j]) continue;
+          const w = dx && dy ? 0.7 : 1;
+          r += d[j * 4] * w; g += d[j * 4 + 1] * w; b += d[j * 4 + 2] * w; wt += w;
+        }
+        cols[k * 3] = r / wt; cols[k * 3 + 1] = g / wt; cols[k * 3 + 2] = b / wt;
+      }
+      const next = [];
+      for (let k = 0; k < front.length; k++) {
+        const i = front[k];
+        d[i * 4] = cols[k * 3]; d[i * 4 + 1] = cols[k * 3 + 1]; d[i * 4 + 2] = cols[k * 3 + 2]; d[i * 4 + 3] = 255;
+        mask[i] = 0;
+      }
+      for (let k = 0; k < front.length; k++) {
+        const i = front[k], x = i % W, y = (i / W) | 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const j = ny * W + nx;
+          if (mask[j] && !queued[j]) { queued[j] = 1; next.push(j); }
+        }
+      }
+      front = next;
+    }
+    // Soften the streaks the fill leaves behind.
+    const passes = Math.min(6, 2 + Math.round(H / 40));
+    for (let p = 0; p < passes; p++) {
+      const copy = d.slice();
+      for (let i = 0; i < N; i++) {
+        if (!orig[i]) continue;
+        const x = i % W, y = (i / W) | 0;
+        let r = 0, g = 0, b = 0, n = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const j = (ny * W + nx) * 4;
+          r += copy[j]; g += copy[j + 1]; b += copy[j + 2]; n++;
+        }
+        d[i * 4] = r / n; d[i * 4 + 1] = g / n; d[i * 4 + 2] = b / n;
+      }
+    }
+  }
+
+  function eraseBox(b, info, whole) {
+    const h = Math.max(4, b.y1 - b.y0);
+    const padX = Math.max(1, Math.round(h * 0.06)), padY = Math.max(2, Math.round(h * 0.15));
+    const m = 3;
+    const px0 = clampX(Math.floor(b.x0) - padX), py0 = clampY(Math.floor(b.y0) - padY);
+    const px1 = clampX(Math.ceil(b.x1) + padX), py1 = clampY(Math.ceil(b.y1) + padY);
+    const wx0 = clampX(px0 - m), wy0 = clampY(py0 - m), wx1 = clampX(px1 + m), wy1 = clampY(py1 + m);
+    const W = wx1 - wx0, H = wy1 - wy0;
+    if (W < 1 || H < 1) return;
+    const img = ctx.getImageData(wx0, wy0, W, H);
+    const d = img.data;
+    const mask = new Uint8Array(W * H);
+    const bg = info.bg;
+    const inPad = (x, y) => x + wx0 >= px0 && x + wx0 < px1 && y + wy0 >= py0 && y + wy0 < py1;
+    if (whole || info.p95 < 45) {
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (inPad(x, y)) mask[y * W + x] = 1;
+    } else {
+      // Seeds: pixels inside the box that differ from the background. Then grow them to catch soft edges.
+      const thr = Math.max(30, info.p95 * 0.3);
+      const bx0 = Math.floor(b.x0) - wx0, by0 = Math.floor(b.y0) - wy0, bx1 = Math.ceil(b.x1) - wx0, by1 = Math.ceil(b.y1) - wy0;
+      const seed = new Uint8Array(W * H);
+      for (let y = Math.max(0, by0); y < Math.min(H, by1); y++) for (let x = Math.max(0, bx0); x < Math.min(W, bx1); x++) {
+        const i = (y * W + x) * 4;
+        if (Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > thr) seed[y * W + x] = 1;
+      }
+      const rad = Math.max(1, Math.round(h * 0.08)) + 1;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        if (!seed[y * W + x]) continue;
+        for (let dy = -rad; dy <= rad; dy++) for (let dx = -rad; dx <= rad; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H || dx * dx + dy * dy > rad * rad + 1) continue;
+          if (inPad(nx, ny)) mask[ny * W + nx] = 1;
+        }
+      }
+    }
+    inpaint(d, W, H, mask, bg);
+    ctx.putImageData(img, wx0, wy0);
+  }
+
+  function readStyle() {
+    return {
+      family: $('font').value,
+      weight: $('weight').value,
+      italic: $('italic').checked ? 'italic ' : '',
+      align: $('align').value,
+      shrink: $('shrink').checked,
+      autoColor: $('autoColor').checked,
+      color: $('color').value,
+      scale: +$('size').value / 100,
+    };
+  }
+  const rgb = (c) => `rgb(${c.map((v) => Math.round(v)).join(',')})`;
+  const toHex = (c) => '#' + c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
+
+  /* Size new text so it stands as tall as the old text and sits on the same baseline. */
+  /* Ink coverage of text drawn in a box, to compare with the original letters. */
+  function inkOf(text, font, w, h, x, base) {
+    const c = inkOf.c || (inkOf.c = document.createElement('canvas'));
+    c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h));
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height);
+    g.fillStyle = '#fff'; g.font = font; g.textBaseline = 'alphabetic';
+    g.fillText(text, x, base);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 128) n++;
+    return n / (c.width * c.height);
+  }
+
+  function pickWeight(job, st) {
+    if (st.weight !== 'auto') return st.weight;
+    if (!job.ink || !job.ref || !/[\p{L}\p{N}]/u.test(job.ref)) return '400';
+    const bw = job.bbox.x1 - job.bbox.x0, bh = job.bbox.y1 - job.bbox.y0;
+    if (bw < 4 || bh < 4) return '400';
+    const k = Math.min(1, 120 / bh); // measure at a modest size
+    const score = (wt) => {
+      const f100 = `${st.italic}${wt} 100px ${st.family}`;
+      ctx.font = f100;
+      const m = ctx.measureText(job.ref);
+      const th = m.actualBoundingBoxAscent + Math.max(0, m.actualBoundingBoxDescent);
+      const size = (bh * k / Math.max(1, th)) * 100;
+      const font = `${st.italic}${wt} ${size}px ${st.family}`;
+      ctx.font = font;
+      const tm = ctx.measureText(job.ref);
+      const tw = tm.actualBoundingBoxLeft + tm.actualBoundingBoxRight;
+      // Both coverages are measured over the text's own box, so widths do not skew the result.
+      const cov = inkOf(job.ref, font, tw, bh * k, tm.actualBoundingBoxLeft, tm.actualBoundingBoxAscent);
+      return Math.abs(cov - job.ink);
+    };
+    return score('700') < score('400') ? '700' : '400';
+  }
+
+  function drawText(job, st) {
+    st = { ...st, weight: pickWeight(job, st) };
+    const fontAt = (px) => `${st.italic}${st.weight} ${px}px ${st.family}`;
+    const ref = job.ref && /[\p{L}\p{N}]/u.test(job.ref) ? job.ref : 'Hg';
+    ctx.font = fontAt(100);
+    const m = ctx.measureText(ref);
+    const asc = m.actualBoundingBoxAscent, des = Math.max(0, m.actualBoundingBoxDescent);
+    const bh = job.bbox.y1 - job.bbox.y0, bw = job.bbox.x1 - job.bbox.x0;
+    let size = (asc + des) > 1 ? (bh / (asc + des)) * 100 : bh;
+    size = Math.max(bh * 0.6, Math.min(bh * 3, size));
+    const baseline = job.bbox.y1 - (des * size) / 100;
+    size *= st.scale;
+    ctx.font = fontAt(size);
+    let tm = ctx.measureText(job.text);
+    let tw = tm.actualBoundingBoxLeft + tm.actualBoundingBoxRight;
+    let sx = 1;
+    if (st.shrink && tw > bw && bw > 4) {
+      sx = bw / tw;
+      if (sx < 0.7) { size *= sx / 0.7; sx = 0.7; ctx.font = fontAt(size); tm = ctx.measureText(job.text); tw = tm.actualBoundingBoxLeft + tm.actualBoundingBoxRight; }
+    }
+    const vis = tw * sx;
+    let x;
+    if (st.align === 'center') x = job.bbox.x0 + (bw - vis) / 2;
+    else if (st.align === 'right') x = job.bbox.x1 - vis;
+    else x = job.bbox.x0;
+    x += tm.actualBoundingBoxLeft * sx;
+    ctx.save();
+    ctx.translate(x, baseline);
+    ctx.scale(sx, 1);
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = st.autoColor ? rgb(job.color) : st.color;
+    ctx.fillText(job.text, 0, 0);
+    ctx.restore();
+  }
+
+  async function loadFonts(st, jobs) {
+    const texts = jobs.map((j) => (j.text || '') + ' ' + (j.ref || '')).join(' ');
+    const weights = st.weight === 'auto' ? ['400', '700'] : [st.weight];
+    try { await Promise.all(weights.map((w) => document.fonts.load(`${st.italic}${w} 40px ${st.family}`, texts))); } catch (_) {}
+  }
+
+  /* jobs: [{ boxes: [bbox…] to erase, bbox, ref, text|null }] */
+  async function applyJobs(jobs) {
+    const st = readStyle();
+    const whole = $('wholeBox').checked;
+    await loadFonts(st, jobs);
+    pushUndo();
+    // Read colours before anything changes.
+    for (const j of jobs) {
+      j.boxInfo = j.boxes.map((b) => analyze(b));
+      if (j.boxes.length) { const a = analyze(j.bbox); if (!j.color) j.color = a.fg; j.ink = a.ink; }
+    }
+    for (const j of jobs) j.boxes.forEach((b, k) => eraseBox(b, j.boxInfo[k], whole));
+    for (const j of jobs) if (j.text) drawText(j, st);
+  }
+
+  /* ---------- actions ---------- */
+  function selectedItems() { return [...S.sel].map(byId).filter(Boolean); }
+
+  function setItemsText(items, newText) {
+    // The first item takes the new text, the rest become empty, so “find” stays accurate.
+    const words = [];
+    for (const it of items) {
+      if (it.kind === 'line') words.push(...it.words);
+      else words.push(it);
+    }
+    words.forEach((w, i) => { w.text = i === 0 ? (newText || '') : ''; w.edited = true; });
+  }
+
+  async function replaceSelected(erase) {
+    const items = selectedItems();
+    if (!items.length) return;
+    const rows = groupRows(items);
+    const lines = erase ? [] : $('selText').value.split('\n');
+    const jobs = rows.map((r, i) => ({
+      boxes: r.items.map((it) => it.bbox),
+      bbox: r.bbox,
+      ref: r.items.map((it) => textOf(it)).join(' '),
+      text: (lines[i] || '').trim() ? lines[i].trim() : null,
+    }));
+    // More lines typed than selected: continue below the last row with the same spacing.
+    if (lines.length > rows.length) {
+      const last = rows[rows.length - 1];
+      const lh = last.bbox.y1 - last.bbox.y0;
+      const gap = rows.length > 1 ? (last.bbox.y0 - rows[0].bbox.y0) / (rows.length - 1) : lh * 1.35;
+      for (let i = rows.length; i < lines.length; i++) {
+        if (!lines[i].trim()) continue;
+        const dy = gap * (i - rows.length + 1);
+        jobs.push({ boxes: [], bbox: { ...last.bbox, y0: last.bbox.y0 + dy, y1: last.bbox.y1 + dy }, ref: jobs[jobs.length - 1].ref, text: lines[i].trim(), colorFrom: rows.length - 1 });
+      }
+    }
+    for (const j of jobs) if (j.colorFrom != null) j.color = null;
+    await applyJobsWithBorrowedColor(jobs);
+    rows.forEach((r, i) => r.items.forEach((it, k) => {
+      if (it.kind === 'manual') { it.text = k === 0 && jobs[i].text ? jobs[i].text : ''; it.edited = true; }
+    }));
+    rows.forEach((r, i) => setItemsText(r.items.filter((it) => it.kind !== 'manual'), jobs[i].text));
+    const n = rows.length;
+    S.sel.clear();
+    computeHits(); refresh();
+    status(erase ? `Erased ${items.length} selection${items.length === 1 ? '' : 's'}.` : `Replaced ${n} line${n === 1 ? '' : 's'} of text.`, 'done');
+  }
+
+  async function applyJobsWithBorrowedColor(jobs) {
+    // Extra lines below the selection borrow the colour of the row above them.
+    const borrowed = jobs.filter((j) => j.colorFrom != null);
+    if (!borrowed.length) return applyJobs(jobs);
+    const st = readStyle();
+    const whole = $('wholeBox').checked;
+    await loadFonts(st, jobs);
+    pushUndo();
+    for (const j of jobs) { j.boxInfo = j.boxes.map((b) => analyze(b)); if (j.boxes.length) { const a = analyze(j.bbox); j.color = a.fg; j.ink = a.ink; } }
+    for (const j of borrowed) { j.color = jobs[j.colorFrom].color || [255, 255, 255]; j.ink = jobs[j.colorFrom].ink; j.ref = jobs[j.colorFrom].ref; }
+    for (const j of jobs) j.boxes.forEach((b, k) => eraseBox(b, j.boxInfo[k], whole));
+    for (const j of jobs) if (j.text) drawText(j, st);
+  }
+
+  async function replaceAll() {
+    computeHits();
+    if (!S.hits.length) { status('Nothing matches that text.', 'error'); return; }
+    const repl = $('repl').value.trim();
+    const hits = S.hits;
+    await applyJobs(hits.map((h) => ({ boxes: [h.bbox], bbox: h.bbox, ref: h.ref, text: repl || null })));
+    for (const h of hits) {
+      const t = h.touched;
+      t.forEach((x, i) => {
+        const pre = x.w.text.slice(0, x.a), post = x.w.text.slice(x.b);
+        if (t.length === 1) x.w.text = pre + repl + post;
+        else if (i === 0) x.w.text = pre + repl;
+        else if (i === t.length - 1) x.w.text = post;
+        else x.w.text = '';
+        x.w.edited = true;
+      });
+    }
+    const n = hits.length;
+    computeHits(); refresh();
+    status(`${repl ? 'Replaced' : 'Erased'} ${n} match${n === 1 ? '' : 'es'}.`, 'done');
+  }
+
+  async function eraseAll() {
+    const c = minConf();
+    const items = S.words.filter((w) => w.conf >= c && w.text).concat(S.manual);
+    if (!items.length) return;
+    await applyJobs(items.map((it) => ({ boxes: [it.bbox], bbox: it.bbox, ref: textOf(it), text: null })));
+    items.forEach((it) => { it.text = ''; it.edited = true; });
+    S.sel.clear(); computeHits(); refresh();
+    status(`Erased ${items.length} piece${items.length === 1 ? '' : 's'} of text.`, 'done');
+  }
+
+  $('replaceSelBtn').onclick = () => replaceSelected(false);
+  $('removeSelBtn').onclick = () => replaceSelected(true);
+  $('clearSelBtn').onclick = () => { S.sel.clear(); refresh(); };
+  $('replaceAllBtn').onclick = replaceAll;
+  $('eraseAllBtn').onclick = eraseAll;
+  $('selAllBtn').onclick = () => { visibleItems().forEach((i) => S.sel.add(i.id)); refresh(); };
+  $('copyBtn').onclick = async () => {
+    const txt = groupRows(S.words.filter((w) => w.conf >= minConf() && w.text)).map((r) => r.items.map((w) => w.text).join(' ')).join('\n');
+    try { await navigator.clipboard.writeText(txt); status('Copied the detected text.', 'done'); } catch (_) { status('Copying is blocked here. Select the text in the list instead.', 'error'); }
+  };
+
+  /* ---------- undo ---------- */
+  function snapshot() {
+    return {
+      img: ctx.getImageData(0, 0, imgC.width, imgC.height),
+      words: S.words, lines: S.lines,
+      wordState: S.words.map((w) => [w.text, w.edited]),
+      manual: S.manual.map((m) => ({ ...m, bbox: { ...m.bbox } })),
+    };
+  }
+  function restore(s) {
+    ctx.putImageData(s.img, 0, 0);
+    S.words = s.words; S.lines = s.lines;
+    S.words.forEach((w, i) => { [w.text, w.edited] = s.wordState[i]; });
+    S.manual = s.manual;
+    S.sel.clear(); computeHits(); refresh();
+  }
+  function pushUndo() {
+    S.undo.push(snapshot());
+    if (S.undo.length > 25) S.undo.shift();
+    S.redo = [];
+  }
+  function undo() { if (!S.undo.length) return; S.redo.push(snapshot()); restore(S.undo.pop()); status('Undone.'); }
+  function redo() { if (!S.redo.length) return; S.undo.push(snapshot()); restore(S.redo.pop()); status('Redone.'); }
+  $('undoBtn').onclick = undo;
+  $('redoBtn').onclick = redo;
+
+  $('saveBtn').onclick = () => {
+    imgC.toBlob((blob) => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = S.name + '-edited.png';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    }, 'image/png');
+  };
+  $('zoomBtn').onclick = () => {
+    const on = $('wrap').classList.toggle('actual');
+    $('zoomBtn').setAttribute('aria-pressed', on);
+    $('zoomBtn').textContent = on ? 'Fit to screen' : 'Actual size';
+    drawOverlay();
+  };
+
+  /* ---------- picking on the picture ---------- */
+  function toImg(e) {
+    const r = ov.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) * ov.width) / r.width, y: ((e.clientY - r.top) * ov.height) / r.height };
+  }
+  function hitTest(p) {
+    const tol = ov.width / ov.getBoundingClientRect().width * 3;
+    let best = null, area = Infinity;
+    for (const it of visibleItems()) {
+      const b = it.bbox;
+      if (p.x >= b.x0 - tol && p.x <= b.x1 + tol && p.y >= b.y0 - tol && p.y <= b.y1 + tol) {
+        const a = (b.x1 - b.x0) * (b.y1 - b.y0);
+        if (a < area) { area = a; best = it; }
+      }
+    }
+    return best;
+  }
+  ov.addEventListener('pointerdown', (e) => {
+    if (!S.loaded || e.button > 0) return;
+    const p = toImg(e);
+    const canDraw = e.pointerType !== 'touch' || S.drawMode;
+    S.drag = { start: p, end: p, cx: e.clientX, cy: e.clientY, moved: false, canDraw, id: e.pointerId };
+    if (canDraw) ov.setPointerCapture(e.pointerId);
+  });
+  ov.addEventListener('pointermove', (e) => {
+    const d = S.drag;
+    if (!d || d.id !== e.pointerId || !d.canDraw) return;
+    d.end = toImg(e);
+    if (Math.hypot(e.clientX - d.cx, e.clientY - d.cy) > 6) d.moved = true;
+    if (d.moved) drawOverlay();
+  });
+  ov.addEventListener('pointerup', (e) => {
+    const d = S.drag; S.drag = null;
+    if (!d || d.id !== e.pointerId) return;
+    if (d.moved) {
+      const b = { x0: clampX(Math.min(d.start.x, d.end.x)), y0: clampY(Math.min(d.start.y, d.end.y)), x1: clampX(Math.max(d.start.x, d.end.x)), y1: clampY(Math.max(d.start.y, d.end.y)) };
+      if (b.x1 - b.x0 > 3 && b.y1 - b.y0 > 3) {
+        const m = { id: S.nextId++, kind: 'manual', text: '', conf: 100, bbox: b, edited: false };
+        S.manual.push(m);
+        if (!e.shiftKey && !e.ctrlKey && !e.metaKey) S.sel.clear();
+        S.sel.add(m.id);
+        status('Box added. Type new text and press Replace, or press Erase.');
+      }
+    } else {
+      const it = hitTest(d.start);
+      if (it) {
+        if (S.sel.has(it.id)) S.sel.delete(it.id); else S.sel.add(it.id);
+      } else S.sel.clear();
+    }
+    refresh();
+  });
+  ov.addEventListener('pointercancel', () => { S.drag = null; drawOverlay(); });
+
+  $('drawBtn').onclick = () => {
+    S.drawMode = !S.drawMode;
+    $('drawBtn').setAttribute('aria-pressed', S.drawMode);
+    $('wrap').classList.toggle('draw', S.drawMode);
+  };
+
+  /* ---------- drawing the overlay and panel ---------- */
+  function drawOverlay() {
+    octx.clearRect(0, 0, ov.width, ov.height);
+    if (!S.loaded) return;
+    const k = ov.width / Math.max(1, ov.getBoundingClientRect().width);
+    const lw = 1.5 * k;
+    const rect = (b, stroke, fill, dash) => {
+      octx.setLineDash(dash ? [4 * k, 3 * k] : []);
+      if (fill) { octx.fillStyle = fill; octx.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); }
+      octx.lineWidth = lw; octx.strokeStyle = stroke;
+      octx.strokeRect(b.x0 - lw / 2, b.y0 - lw / 2, b.x1 - b.x0 + lw, b.y1 - b.y0 + lw);
+    };
+    const show = $('showBoxes').checked;
+    for (const it of visibleItems()) {
+      const sel = S.sel.has(it.id);
+      if (sel) rect(it.bbox, '#ff1e1e', 'rgba(255,30,30,.22)');
+      else if (!show) continue;
+      else if (isEdited(it)) rect(it.bbox, 'rgba(61,220,132,.85)', null, true);
+      else if (it.kind === 'manual') rect(it.bbox, 'rgba(255,255,255,.8)', null, true);
+      else rect(it.bbox, 'rgba(57,198,255,.85)');
+    }
+    for (const h of S.hits) rect(h.bbox, '#ffd23f', 'rgba(255,210,63,.28)');
+    const d = S.drag;
+    if (d && d.moved && d.canDraw) {
+      rect({ x0: Math.min(d.start.x, d.end.x), y0: Math.min(d.start.y, d.end.y), x1: Math.max(d.start.x, d.end.x), y1: Math.max(d.start.y, d.end.y) }, '#fff', 'rgba(255,255,255,.12)', true);
+    }
+    octx.setLineDash([]);
+  }
+
+  let lastSelKey = '';
+  function refresh() {
+    const items = visibleItems();
+    // Drop selections that are no longer visible.
+    const ids = new Set(items.map((i) => i.id));
+    [...S.sel].forEach((id) => { if (!ids.has(id)) S.sel.delete(id); });
+
+    const real = items.filter((i) => i.kind !== 'manual');
+    $('detCount').textContent = S.loaded ? `${real.length} ${S.mode === 'words' ? 'word' : 'line'}${real.length === 1 ? '' : 's'}` : '';
+    const list = $('list');
+    list.textContent = '';
+    for (const it of items) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = (S.sel.has(it.id) ? 'sel ' : '') + (isEdited(it) ? 'edited ' : '') + (it.kind === 'manual' ? 'manual' : '');
+      b.setAttribute('aria-pressed', S.sel.has(it.id));
+      const t = document.createElement('span'); t.className = 't';
+      const txt = textOf(it);
+      t.textContent = txt || (it.kind === 'manual' ? 'Your box' : '(erased)');
+      const c = document.createElement('span'); c.className = 'c';
+      c.textContent = it.kind === 'manual' ? '' : Math.round(it.conf) + '%';
+      b.append(t, c);
+      b.onclick = () => { if (S.sel.has(it.id)) S.sel.delete(it.id); else S.sel.add(it.id); refresh(); };
+      list.append(b);
+    }
+    if (S.loaded && !items.length && !S.busy) {
+      const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'No text boxes yet.'; list.append(p);
+    }
+
+    // Selection panel
+    const sel = selectedItems();
+    const has = sel.length > 0;
+    $('selCount').textContent = has ? `${sel.length} selected` : '';
+    $('selText').disabled = !has;
+    $('replaceSelBtn').disabled = !has;
+    $('removeSelBtn').disabled = !has;
+    $('clearSelBtn').disabled = !has;
+    $('selHint').hidden = has;
+    const key = sel.map((i) => i.id).sort().join(',');
+    if (key !== lastSelKey) {
+      lastSelKey = key;
+      const rows = groupRows(sel);
+      $('selText').value = rows.map((r) => r.items.map(textOf).filter(Boolean).join(' ')).join('\n');
+      if (has) {
+        const info = analyze(rows[0].bbox);
+        if (!rows[0].items.every((i) => i.kind === 'manual')) $('color').value = toHex(info.fg);
+      }
+    }
+
+    const n = S.hits.length;
+    $('hitCount').textContent = $('find').value.trim() && S.loaded ? `${n} match${n === 1 ? '' : 'es'}` : '';
+    $('replaceAllBtn').disabled = !n;
+    $('replaceAllBtn').textContent = $('repl').value.trim() ? 'Replace all' : 'Erase all matches';
+    $('selAllBtn').disabled = !items.length;
+    $('copyBtn').disabled = !real.length;
+    $('eraseAllBtn').disabled = !items.length;
+    $('undoBtn').disabled = !S.undo.length;
+    $('redoBtn').disabled = !S.redo.length;
+    drawOverlay();
+  }
+
+  /* ---------- controls ---------- */
+  const setMode = (m) => {
+    S.mode = m; S.sel.clear();
+    $('modeWords').setAttribute('aria-pressed', m === 'words');
+    $('modeLines').setAttribute('aria-pressed', m === 'lines');
+    refresh();
+  };
+  $('modeWords').onclick = () => setMode('words');
+  $('modeLines').onclick = () => setMode('lines');
+  $('showBoxes').onchange = drawOverlay;
+  $('conf').oninput = () => { $('confVal').textContent = $('conf').value + '%'; computeHits(); refresh(); };
+  $('size').oninput = () => { $('sizeVal').textContent = $('size').value + '%'; };
+  $('autoColor').onchange = () => { $('color').disabled = $('autoColor').checked; };
+  $('find').oninput = () => { computeHits(); refresh(); };
+  $('repl').oninput = refresh;
+  $('matchCase').onchange = () => { computeHits(); refresh(); };
+  $('find').onkeydown = (e) => { if (e.key === 'Enter') $('repl').focus(); };
+  $('repl').onkeydown = (e) => { if (e.key === 'Enter' && S.hits.length) replaceAll(); };
+  $('selText').onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) replaceSelected(false); };
+
+  window.addEventListener('keydown', (e) => {
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+    else if (mod && e.key.toLowerCase() === 'y' && !typing) { e.preventDefault(); redo(); }
+    else if (!typing && (e.key === 'Delete' || e.key === 'Backspace') && S.sel.size) { e.preventDefault(); replaceSelected(true); }
+    else if (e.key === 'Escape' && S.sel.size) { S.sel.clear(); refresh(); }
+  });
+  window.addEventListener('resize', drawOverlay);
+
+  // Expose a small hook for automated checks.
+  window.__textSwap = { S, detect, refresh, computeHits };
+})();
+</script>
+</body>
+</html>
