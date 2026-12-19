@@ -71,3 +71,12 @@ The phone then shows up as a camera on the computer: pick it under **Computer ca
 - The program now ignores the computer's "reduce motion" setting, which used to freeze some scenes.
 - The panel shows the frame rate. If a laptop can't keep up, the program lowers its own resolution so the animation keeps moving.
 - The claude.ai artifact preview blocks the camera and the phone link. Use the GitHub Pages copy (or a downloaded copy) for the concert.
+
+## Volleyball reaction drill
+
+`volleyball/index.html` is a separate reaction-time game for volleyball players (open it in any browser; no setup).
+
+- The yellow ball waits over the far court, then is hit to your left, right at you, or to your right. Call it with ← / A, Space / W / ↑, or → / D (or tap the pads) before it arrives, and the player passes it back.
+- Every 3 hits the view moves to another court position: zone 1, 3, 4, 5 or 6. Zone 2, the setter's spot, is never used.
+- Easy, Medium and Hard change the ball's flight time (1.7 s, 1.15 s, 0.72 s). Reaction times are shown in milliseconds, with your record per difficulty kept in the browser.
+- 3 lives: a wrong call or a late one costs a life. Pressing before the ball moves is a false start. P or Esc pauses.
